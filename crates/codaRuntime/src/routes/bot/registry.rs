@@ -46,8 +46,175 @@ pub(crate) fn defaultCodaName() -> &'static str {
     cards["defaultName"].as_str().unwrap_or("Coda")
 }
 
-pub(crate) fn introFormat() -> &'static str {
-    cards["introFormat"].as_str().unwrap_or_default()
+fn fnv1a32(text: &str) -> usize {
+    let mut hash = 0x811c_9dc5u32;
+    for unit in text.encode_utf16() {
+        hash ^= u32::from(unit);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    hash as usize
+}
+
+fn formatGroupMembers(names: &[String]) -> String {
+    let clean: Vec<&str> = names
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if clean.len() <= 3 {
+        clean.join("、")
+    } else {
+        format!("{}等 {} 位成员", clean[..3].join("、"), clean.len())
+    }
+}
+
+fn replaceIntroVars(
+    template: &str,
+    name: &str,
+    members: &str,
+    first: &str,
+    second: &str,
+) -> String {
+    template
+        .replace("{name}", name)
+        .replace("{members}", members)
+        .replace("{first}", first)
+        .replace("{second}", second)
+}
+
+fn clipGreeting(text: &str, maxUnits: usize) -> String {
+    let compact = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let units: Vec<u16> = compact.encode_utf16().collect();
+    if units.len() <= maxUnits {
+        return compact;
+    }
+    let cut = maxUnits.saturating_sub(1);
+    let mut prefix = String::from_utf16_lossy(&units[..cut]);
+    if prefix.ends_with('\u{fffd}') {
+        prefix.pop();
+    }
+    format!("{}…", prefix.trim_end())
+}
+
+fn extractPersonaGreeting(persona: &str, name: &str) -> Option<String> {
+    let marker = "### 开场白参考\n";
+    let start = persona.find(marker)? + marker.len();
+    let rest = &persona[start..];
+    let end = rest.find("\n### ").unwrap_or(rest.len());
+    let raw = rest[..end].trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let replaced = raw
+        .replace("{{char}}", name)
+        .replace("{{CHAR}}", name)
+        .replace("<BOT>", name)
+        .replace("<bot>", name)
+        .replace("{{user}}", "主人")
+        .replace("{{USER}}", "主人")
+        .replace("<USER>", "主人")
+        .replace("<user>", "主人");
+    let cleaned = clipGreeting(&replaced, 120);
+    (!cleaned.is_empty()).then_some(cleaned)
+}
+
+/// 按会话文件稳定分派本地预置开场白与启动推荐（零模型等待）。
+pub(crate) fn presetBotIntro(
+    file: &str,
+    name: &str,
+    memberNames: Option<&[String]>,
+    persona: Option<&str>,
+) -> BotIntro {
+    let displayName = {
+        let trimmed = name.trim();
+        if trimmed.is_empty() { "Coda" } else { trimmed }
+    };
+    let hash = fnv1a32(file);
+    let cleanMembers: Vec<String> = memberNames
+        .unwrap_or(&[])
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+
+    if !cleanMembers.is_empty()
+        && let Some(pool) = cards["groupIntros"].as_array()
+        && !pool.is_empty()
+    {
+        let item = &pool[hash % pool.len()];
+        let membersText = formatGroupMembers(&cleanMembers);
+        let first = cleanMembers.first().map(String::as_str).unwrap_or("第一位成员");
+        let second = cleanMembers
+            .get(1)
+            .or_else(|| cleanMembers.first())
+            .map(String::as_str)
+            .unwrap_or("另一位成员");
+        let greeting = item["greeting"]
+            .as_str()
+            .map(|tpl| replaceIntroVars(tpl, displayName, &membersText, first, second))
+            .unwrap_or_else(|| format!("欢迎来到「{displayName}」群聊！{membersText} 已就位。"));
+        let suggestions = item["suggestions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(|tpl| replaceIntroVars(tpl, displayName, &membersText, first, second))
+            .collect();
+        return BotIntro {
+            greeting,
+            suggestions,
+        };
+    }
+
+    if let Some(rawPersona) = persona
+        && let Some(greeting) = extractPersonaGreeting(rawPersona, displayName)
+        && let Some(pool) = cards["personaSuggestions"].as_array()
+        && !pool.is_empty()
+    {
+        let suggestions = pool[hash % pool.len()]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        return BotIntro {
+            greeting,
+            suggestions,
+        };
+    }
+
+    if let Some(pool) = cards["singleIntros"].as_array()
+        && !pool.is_empty()
+    {
+        let item = &pool[hash % pool.len()];
+        let greeting = item["greeting"]
+            .as_str()
+            .map(|tpl| replaceIntroVars(tpl, displayName, "", "", ""))
+            .unwrap_or_else(|| format!("嗨，我是 {displayName}～有什么想法直接发我就行！"));
+        let suggestions = item["suggestions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(|tpl| replaceIntroVars(tpl, displayName, "", "", ""))
+            .collect();
+        return BotIntro {
+            greeting,
+            suggestions,
+        };
+    }
+
+    BotIntro {
+        greeting: format!("嗨，我是 {displayName}～有什么想法直接发我就行！"),
+        suggestions: vec![
+            "先帮你明确一下接下来的定位和分工".into(),
+            "帮我把眼下最棘手的事拆成可执行步骤".into(),
+            "帮我查一下最近值得关注的新动态".into(),
+            "先定一个每日定时提醒或巡检任务".into(),
+        ],
+    }
 }
 
 pub(crate) fn botAvatarIds() -> Vec<&'static str> {
@@ -1239,40 +1406,6 @@ impl BotRegistryStore {
         Ok(saved)
     }
 
-    pub fn saveIntroIfUnchanged(
-        &self,
-        file: &str,
-        personaSnapshot: Option<&str>,
-        membersSnapshot: &str,
-        existingFiles: &HashSet<String>,
-        intro: BotIntro,
-    ) -> Result<(), TurnError> {
-        self.update(|_, _, registry| {
-            let current = registry.bots.entry(file.to_owned()).or_default();
-            if current.persona.as_deref() != personaSnapshot {
-                return Ok(());
-            }
-            let currentMembers = current
-                .members
-                .as_ref()
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter(|m| existingFiles.contains(*m))
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join(",")
-                })
-                .unwrap_or_default();
-            if currentMembers != membersSnapshot {
-                return Ok(());
-            }
-            current.intro = Some(intro);
-            Ok(())
-        })?;
-        Ok(())
-    }
-
     /// 供后台调度器使用：在串行队列内重新核对并领取到期任务。
     pub fn claimTimer(
         &self,
@@ -1476,4 +1609,53 @@ pub(crate) fn parseTimerInput(map: &Map<String, Value>) -> Result<BotTimerInput,
         enabled,
         modelId,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presetSingleIntroDeterministicAndVaried() {
+        let a1 = presetBotIntro("bot-a.jsonl", "小明", None, None);
+        let a2 = presetBotIntro("bot-a.jsonl", "小明", None, None);
+        assert_eq!(a1.greeting, a2.greeting);
+        assert_eq!(a1.suggestions, a2.suggestions);
+        assert!(a1.greeting.contains("小明"));
+        assert_eq!(a1.suggestions.len(), 4);
+        assert!(validateIntro(&a1));
+
+        let distinct: HashSet<String> = (0..24)
+            .map(|i| presetBotIntro(&format!("bot-{i}.jsonl"), "小助手", None, None).greeting)
+            .collect();
+        assert!(distinct.len() >= 6, "单聊预置开场白应有多种变化");
+    }
+
+    #[test]
+    fn presetGroupIntroInterpolatesMembers() {
+        let members = vec!["小明".to_owned(), "小红".to_owned()];
+        let intro = presetBotIntro("group-1.jsonl", "小明小红", Some(&members), None);
+        assert!(intro.greeting.contains("小明小红"));
+        assert!(intro.greeting.contains("小明、小红"));
+        assert_eq!(intro.suggestions.len(), 4);
+        assert!(validateIntro(&intro));
+
+        let many = vec![
+            "甲".to_owned(),
+            "乙".to_owned(),
+            "丙".to_owned(),
+            "丁".to_owned(),
+        ];
+        let introMany = presetBotIntro("group-many.jsonl", "大群", Some(&many), None);
+        assert!(introMany.greeting.contains("甲、乙、丙等 4 位成员"));
+    }
+
+    #[test]
+    fn presetPersonaIntroExtractsCardGreeting() {
+        let persona = "### 角色设定\n测试\n\n### 开场白参考\n你好{{user}}，我是{{char}}！\n\n### 对话示例\n略";
+        let intro = presetBotIntro("card-1.jsonl", "阿狸", None, Some(persona));
+        assert_eq!(intro.greeting, "你好主人，我是阿狸！");
+        assert_eq!(intro.suggestions.len(), 4);
+        assert!(validateIntro(&intro));
+    }
 }

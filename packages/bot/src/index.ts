@@ -6,7 +6,16 @@ import { replaceCardMacros } from "./characterCard.ts";
 export { blockedShellCommand, reviewShellCommand, reviewShellDanger } from "./shell.ts";
 export { buildIntentReview, namedByOwner, parseIntentReview, type IntentCall } from "./intent.ts";
 export { buildLinkReview, parseLinkReview, type LinkCommandMode, type LinkReview, type LinkReviewInput } from "./linkReview.ts";
-export { botIntroFormat, parseBotIntro } from "./intro.ts";
+export {
+  botIntroFormat,
+  groupBotIntros,
+  parseBotIntro,
+  personaBotSuggestions,
+  presetBotIntro,
+  singleBotIntros,
+  type PresetBotIntro,
+  type PresetBotIntroInput,
+} from "./intro.ts";
 export {
   buildMemoryExtraction,
   buildQqGroupMemoryExtraction,

@@ -55,8 +55,8 @@ export type AgentMessage = {
   at?: string;
 };
 
-// bot 会话开场：按名称生成的开场白与启动推荐，生成中或失败时只带状态。
-export type AgentIntro = { greeting?: string; suggestions?: string[]; loading?: boolean; error?: string };
+// bot 会话开场：本地预置的开场白与启动推荐。
+export type AgentIntro = { greeting?: string; suggestions?: string[] };
 
 export type AgentHistory = { file: string; name: string; modified: string; messageCount: number; archived?: boolean };
 

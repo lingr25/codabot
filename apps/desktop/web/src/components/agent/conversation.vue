@@ -17,7 +17,6 @@
       :bottomInset="scope.kind === 'bot' ? dockHeight : 0"
       @fillPrompt="input?.fillPrompt($event)"
       @sendPrompt="sendPrompt"
-      @retryIntro="emit('retryIntro')"
       @copy="copyMessage"
       @resend="sendMessage($event)"
       @edit="input?.editMessage($event)"
@@ -116,7 +115,7 @@ import { toolLabel } from "@/components/bot/botToolLabels";
 import { useAgentScope } from "./scope";
 
 const props = defineProps<{ active: boolean; initialSession: AgentConversation | null; sessionFile?: string; disabled: boolean; placeholder?: string; intro?: AgentIntro }>();
-const emit = defineEmits<{ session: [file: string]; sent: [prompt: string]; settled: []; reconnect: []; event: [event: AgentEvent]; retryIntro: []; busy: [active: boolean] }>();
+const emit = defineEmits<{ session: [file: string]; sent: [prompt: string]; settled: []; reconnect: []; event: [event: AgentEvent]; busy: [active: boolean] }>();
 const workspaceStore = useWorkspaceStore();
 const scope = useAgentScope();
 const directory = scope.directory();

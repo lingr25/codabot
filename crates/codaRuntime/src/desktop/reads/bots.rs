@@ -3,7 +3,7 @@ use crate::{
     history::{HistoryDirectory, WorkHistory},
     profile::Workbench,
     routes::bot::registry::{
-        BotRegistry, cardsJson, defaultCodaName, isValidBotFile, registryToValue,
+        BotRegistry, cardsJson, defaultCodaName, isValidBotFile, presetBotIntro, registryToValue,
     },
 };
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -143,7 +143,16 @@ pub(crate) fn summary(
         last,
     ))
 }
-fn metadata(card: &mut Value, meta: &Value, paired: bool, workbench: bool, names: &HashSet<&str>) {
+fn metadata(
+    card: &mut Value,
+    file: &str,
+    name: &str,
+    meta: &Value,
+    paired: bool,
+    workbench: bool,
+    names: &HashSet<&str>,
+    memberNames: &HashMap<String, String>,
+) {
     let cards = cardsJson();
     let preset = cards["presets"]
         .as_array()
@@ -157,23 +166,17 @@ fn metadata(card: &mut Value, meta: &Value, paired: bool, workbench: bool, names
     if let Some(p) = preset {
         card["preset"] = p["id"].clone();
     }
-    if let Some(intro) = if default {
-        cards.get(if workbench {
-            "intro"
-        } else {
-            "introWithoutWork"
-        })
-    } else {
-        meta.get("intro").or_else(|| preset?.get("intro"))
-    } {
-        card["intro"] = intro.clone();
-    }
-    if meta["members"].is_array() {
-        card["members"] = json!(
-            strings(&meta["members"])
-                .filter(|s| names.contains(s))
-                .collect::<Vec<_>>()
-        );
+    let groupMembers = if meta["members"].is_array() {
+        let memberFiles: Vec<&str> = strings(&meta["members"])
+            .filter(|s| names.contains(s))
+            .collect();
+        card["members"] = json!(memberFiles);
+        Some(
+            memberFiles
+                .iter()
+                .filter_map(|m| memberNames.get(*m).cloned())
+                .collect::<Vec<_>>(),
+        )
     } else {
         if let Some(avatar) = meta.get("avatar").or_else(|| preset?.get("avatar")) {
             card["avatar"] = avatar.clone();
@@ -194,6 +197,34 @@ fn metadata(card: &mut Value, meta: &Value, paired: bool, workbench: bool, names
                 card["persona"] = v.clone();
             }
         }
+        None
+    };
+    let intro = if default {
+        cards
+            .get(if workbench {
+                "intro"
+            } else {
+                "introWithoutWork"
+            })
+            .cloned()
+    } else if let Some(saved) = meta.get("intro").or_else(|| preset?.get("intro")) {
+        Some(saved.clone())
+    } else {
+        let persona = if paired {
+            None
+        } else {
+            meta["persona"].as_str()
+        };
+        serde_json::to_value(presetBotIntro(
+            file,
+            name,
+            groupMembers.as_deref(),
+            persona,
+        ))
+        .ok()
+    };
+    if let Some(intro) = intro {
+        card["intro"] = intro;
     }
     if !paired && let Some(t) = meta.get("timers") {
         card["timers"] = t.clone();
@@ -248,7 +279,8 @@ fn buildListCards(
         Err(e) => return Err(turnError(e)),
     }
     let names = entries.iter().map(String::as_str).collect::<HashSet<_>>();
-    let mut bots = Vec::new();
+    let mut nameMap = HashMap::<String, String>::new();
+    let mut pending = Vec::new();
     for file in &entries {
         let active = host.active(home, file);
         let view = active
@@ -315,8 +347,22 @@ fn buildListCards(
                                 )
                                 .is_some()
                     }));
-        let mut card = json!({"file":file,"storeId":storeId(file),"name":name,"preview":preview,"modified":modified.as_deref().unwrap_or("1970-01-01T00:00:00.000Z"),"running":running||groupRunning,"timers":[]});
-        metadata(&mut card, &reg["bots"][file], paired, workbench, &names);
+        nameMap.insert(file.clone(), name.clone());
+        let card = json!({"file":file,"storeId":storeId(file),"name":name,"preview":preview,"modified":modified.as_deref().unwrap_or("1970-01-01T00:00:00.000Z"),"running":running||groupRunning,"timers":[]});
+        pending.push((file.clone(), name, card));
+    }
+    let mut bots = Vec::with_capacity(pending.len());
+    for (file, name, mut card) in pending {
+        metadata(
+            &mut card,
+            &file,
+            &name,
+            &reg["bots"][&file],
+            paired,
+            workbench,
+            &names,
+            &nameMap,
+        );
         bots.push(card);
     }
     bots.sort_by(|a, b| b["modified"].as_str().cmp(&a["modified"].as_str()));
@@ -385,9 +431,29 @@ pub(crate) fn readBotSummary(
     };
     let meta = &regVal["bots"][file];
     let mut existingMembers = HashSet::new();
+    let mut memberNames = HashMap::<String, String>::new();
     for m in strings(&meta["members"]) {
         if files.stat(&format!(".agent/sessions/{m}")).is_ok() {
             existingMembers.insert(m);
+            let mView = host
+                .active(home, m)
+                .as_ref()
+                .map(|run| run.view())
+                .transpose()
+                .ok()
+                .flatten()
+                .flatten();
+            let mName = if let Some((mWork, mLeaf)) = mView {
+                summary(&mWork, mLeaf.as_deref(), true).ok().map(|(n, _)| n)
+            } else if let Ok(v) = dir.read(m) {
+                let mLeaf = v.work.lastLeaf().map(str::to_owned);
+                summary(&v.work, mLeaf.as_deref(), true).ok().map(|(n, _)| n)
+            } else {
+                None
+            };
+            if let Some(mName) = mName {
+                memberNames.insert(m.to_owned(), mName);
+            }
         }
     }
     let groupRunning = !meta["members"].is_array()
@@ -405,7 +471,16 @@ pub(crate) fn readBotSummary(
                         .is_some()
             });
     let mut card = json!({"file":file,"storeId":storeId(file),"name":name,"preview":preview,"modified":modified.as_deref().unwrap_or("1970-01-01T00:00:00.000Z"),"running":running||groupRunning,"timers":[]});
-    metadata(&mut card, meta, false, workbench, &existingMembers);
+    metadata(
+        &mut card,
+        file,
+        &name,
+        meta,
+        false,
+        workbench,
+        &existingMembers,
+        &memberNames,
+    );
     Ok(Some(card))
 }
 

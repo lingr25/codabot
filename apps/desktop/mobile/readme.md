@@ -56,7 +56,7 @@ APK 不再内置备用浏览器内核（原 GeckoView 约占安装包 62%）。�
 
 ## 后台生成
 
-Rust 宿主由 `tauriPlugin/.../mobileService.kt` 持有并在进程内运行，不随 Activity 结束。本机对话回合（`POST /api/bot`、`POST /api/bot/intro`）与媒体提交/状态恢复入口（`POST /api/ai/media/generate`、`POST /api/ai/media/tasks/recover`）在首次准备前持有请求租约，经 JNI 同步调用 `mobileService.prepareForeground(runId)`，原生确认 Service 已进入 `dataSync` 前台状态后才执行模型/媒体请求；Activity 每次 `onResume()` 都确保 Service 存在，只在 Activity 前台可见或服务已在前台时允许新任务。无法启动前台服务或确认超过 5 秒会明确返回 503，不调用模型；失联不会被当作空闲。通知仍为「Coda 正在后台生成」，Android 13 起首次后台工作时申请一次通知权限，拒绝不影响前台服务运行。
+Rust 宿主由 `tauriPlugin/.../mobileService.kt` 持有并在进程内运行，不随 Activity 结束。本机对话回合（`POST /api/bot`）与媒体提交/状态恢复入口（`POST /api/ai/media/generate`、`POST /api/ai/media/tasks/recover`）在首次准备前持有请求租约，经 JNI 同步调用 `mobileService.prepareForeground(runId)`，原生确认 Service 已进入 `dataSync` 前台状态后才执行模型/媒体请求；Activity 每次 `onResume()` 都确保 Service 存在，只在 Activity 前台可见或服务已在前台时允许新任务。无法启动前台服务或确认超过 5 秒会明确返回 503，不调用模型；失联不会被当作空闲。通知仍为「Coda 正在后台生成」，Android 13 起首次后台工作时申请一次通知权限，拒绝不影响前台服务运行。
 
 Activity 结束或任务被划掉时，原生通过 JNI 调用 `nativeSetLifecycle(revision, false)` 更新递增生命周期版本。Rust 宿主先关闭新任务入口，并在每 1 秒定时轮询与活跃计数变化时通过 `reportActivityCount(runId, count, revision, acceptingWork)` 回报媒体与对话活跃数；原生仅在版本仍匹配、界面仍关闭且确认活跃数为 0 时停止宿主和 Service。重新打开会递增版本并重新开放入口，旧的空闲确认失效。请求租约直到处理函数/流式响应真正结束才释放，覆盖断流后的准备与落盘。连接电脑时工作在电脑上运行，不走本机任务握手。
 

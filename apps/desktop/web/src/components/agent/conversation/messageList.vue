@@ -2,23 +2,15 @@
   <div class="messageViewport" :class="{ hasLocator: showLocator, locatorAside: showLocator && Boolean(locatorHost) }" :style="{ marginBottom: `${-(bottomInset ?? 0)}px`, '--bottomInset': `${bottomInset ?? 0}px` }">
     <div ref="messageList" class="messageList" role="region" aria-label="对话消息" :aria-busy="!messageListInitialized" tabindex="0">
       <div v-if="!messages.length && !disabled" class="chatEntry assistant">
-        <section v-if="scope.kind === 'bot'" class="botIntro" aria-label="开始对话" :aria-busy="intro?.loading || undefined">
-          <template v-if="intro?.greeting">
-            <!-- 开场白流式生成时招呼先出来，推荐逐条补上；生成完之前推荐不可点，也不显示“其他”。 -->
-            <p class="introGreeting">{{ intro.greeting }}</p>
-            <div v-if="intro.suggestions?.length" class="introCard" role="group" aria-labelledby="introQuestion">
-              <p id="introQuestion" class="introQuestion">你最想让我先帮你做哪件事？</p>
-              <button v-for="(item, index) in intro.loading ? intro.suggestions : [...intro.suggestions, '']" :key="index" type="button" class="introOption" :style="{ '--optionIndex': index }" :class="{ other: !item }" :disabled="locked || intro.loading" @click="item ? emit('sendPrompt', item) : emit('fillPrompt', '')">
-                <span class="optionKey" aria-hidden="true">{{ String.fromCharCode(65 + index) }}</span>
-                <span>{{ item || "其他" }}</span>
-              </button>
-            </div>
-          </template>
-          <p v-else-if="intro?.loading" class="introStatus" role="status" aria-busy="true">正在准备开场…</p>
-          <p v-else-if="intro?.error" class="introStatus" role="alert">
-            {{ intro.error }}
-            <actionButton compactTouch @click="emit('retryIntro')">重试</actionButton>
-          </p>
+        <section v-if="scope.kind === 'bot' && intro?.greeting" class="botIntro" aria-label="开始对话">
+          <p class="introGreeting">{{ intro.greeting }}</p>
+          <div v-if="intro.suggestions?.length" class="introCard" role="group" aria-labelledby="introQuestion">
+            <p id="introQuestion" class="introQuestion">{{ scope.group?.() ? "你想让我们先一起做哪件事？" : "你最想让我先帮你做哪件事？" }}</p>
+            <button v-for="(item, index) in [...intro.suggestions, '']" :key="index" type="button" class="introOption" :style="{ '--optionIndex': index }" :class="{ other: !item }" :disabled="locked" @click="item ? emit('sendPrompt', item) : emit('fillPrompt', '')">
+              <span class="optionKey" aria-hidden="true">{{ String.fromCharCode(65 + index) }}</span>
+              <span>{{ item || "其他" }}</span>
+            </button>
+          </div>
         </section>
         <section v-else-if="scope.surface === 'harness'" class="harnessWelcome" aria-label="开始编程对话">
           <span class="harnessWelcomeIcon" aria-hidden="true">
@@ -313,7 +305,7 @@ const browserPanel = defineAsyncComponent(async () => {
 });
 
 const props = defineProps<{ messages: AgentMessage[]; directory?: string; active: boolean; disabled: boolean; locked: boolean; busy: boolean; remoteRunning: boolean; compacting: boolean; editingId?: string; deletingId?: string; voiceActive: boolean; intro?: AgentIntro; bottomInset?: number }>();
-const emit = defineEmits<{ fillPrompt: [prompt: string]; sendPrompt: [prompt: string]; retryIntro: []; copy: [content: string]; resend: [message: AgentMessage]; edit: [message: AgentMessage]; delete: [message: AgentMessage]; cancelEdit: [] }>();
+const emit = defineEmits<{ fillPrompt: [prompt: string]; sendPrompt: [prompt: string]; copy: [content: string]; resend: [message: AgentMessage]; edit: [message: AgentMessage]; delete: [message: AgentMessage]; cancelEdit: [] }>();
 const scope = useAgentScope();
 function readBrowserSessionHint(tool: AgentToolCall): { id?: string; closed?: boolean } {
   try {
@@ -1349,13 +1341,12 @@ const welcomeSuggestions = [
       padding: var(--uiSpace24) 12px var(--uiSpace12);
       box-sizing: border-box;
 
-      // 开场依次弹入：招呼、卡片、每条推荐错开出现（流式生成时推荐逐条补上，也逐条入场）。
+      // 开场依次弹入：招呼、卡片、每条推荐错开出现。
       .introGreeting, .introCard {
         transform-origin: left top;
         animation: messageRise var(--uiDurationSpringGentle) var(--uiSpringGentle) both;
       }
       .introCard { animation-delay: 90ms; }
-      .introStatus { animation: messageFade var(--uiDurationSlow) var(--uiEaseOutExpo) both; }
 
       .introGreeting {
         margin: 0;
@@ -1421,15 +1412,6 @@ const welcomeSuggestions = [
             font-size: var(--uiFontLabel);
           }
         }
-      }
-
-      .introStatus {
-        display: flex;
-        align-items: center;
-        gap: var(--uiSpace8);
-        margin: 0;
-        color: var(--uiTextSecondary);
-        font-size: var(--uiFontBodySm);
       }
     }
 
